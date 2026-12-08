@@ -22,7 +22,8 @@ need tar
 case "$(uname -s)" in
   Linux) os=linux ;;
   Darwin) os=macos ;;
-  *) fail "hc runs on Linux and macOS for now" ;;
+  FreeBSD) os=freebsd ;;
+  *) fail "hc runs on Linux, macOS and FreeBSD for now" ;;
 esac
 case "$(uname -m)" in
   x86_64 | amd64) arch=x86_64 ;;
