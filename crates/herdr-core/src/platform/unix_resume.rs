@@ -96,6 +96,23 @@ pub(crate) fn resume_process(pid: u32) -> ProcessState {
     })
 }
 
+#[cfg(target_os = "freebsd")]
+pub(crate) fn resume_process(pid: u32) -> ProcessState {
+    use super::freebsd;
+    let Ok(raw_pid) = i32::try_from(pid) else { return ProcessState::Unknown };
+    let (Ok(found), Some(boot)) = (freebsd::process(raw_pid), freebsd::boot_micros()) else {
+        return ProcessState::Unknown;
+    };
+    match found {
+        Some(p) if !freebsd::zombie(&p) => ProcessState::Alive(ResumeProcess {
+            identity: Identity { pid, start: freebsd::started(&p, boot) },
+            parent: p.ki_ppid as u32,
+            user: p.ki_uid.to_string(),
+        }),
+        _ => ProcessState::Gone,
+    }
+}
+
 pub(crate) fn resume_shell(shell: &[String], helper: &Path, file: &Path, first: bool) -> Option<Vec<String>> {
     let exe = shell.first()?;
     let name = Path::new(exe).file_name()?.to_str()?;

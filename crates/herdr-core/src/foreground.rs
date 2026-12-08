@@ -106,6 +106,19 @@ fn about(pid: i32, _reported_cwd: impl FnOnce() -> Option<String>) -> Option<For
     Some(Foreground { pid, name, argv, cwd })
 }
 
+#[cfg(target_os = "freebsd")]
+fn about(pid: i32, reported_cwd: impl FnOnce() -> Option<String>) -> Option<Foreground> {
+    use crate::platform::freebsd;
+    let name = freebsd::name(&freebsd::process(pid).ok()??);
+    let cwd = freebsd::cwd(pid).or_else(reported_cwd)?;
+    Some(Foreground { pid, name, argv: freebsd::args(pid)?, cwd })
+}
+
+#[cfg(target_os = "freebsd")]
+pub(crate) fn process_cwd(pid: i32) -> Option<String> {
+    crate::platform::freebsd::cwd(pid)
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn process_cwd(pid: i32) -> Option<String> {
     read_process_cwd(pid).ok()

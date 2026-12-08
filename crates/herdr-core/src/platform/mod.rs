@@ -16,6 +16,9 @@ mod unix;
 #[cfg(unix)]
 pub use unix::*;
 
+#[cfg(target_os = "freebsd")]
+pub(crate) mod freebsd;
+
 #[cfg(unix)]
 mod unix_resume;
 #[cfg(unix)]

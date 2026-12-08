@@ -209,7 +209,10 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let from = CString::new(from.as_os_str().as_bytes())?;
     let to = CString::new(to.as_os_str().as_bytes())?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "freebsd")]
+    let result =
+        unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) };
+    #[cfg(target_os = "linux")]
     let result = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
@@ -603,7 +606,8 @@ pub async fn exited(child: &mut tokio::process::Child) {
     let _ = tokio::task::spawn_blocking(move || {
         loop {
             let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            let done = unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0;
+            let done =
+                unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0;
             if done || io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
                 return;
             }
@@ -672,7 +676,9 @@ pub fn machine_id() -> Option<String> {
         let line = text.lines().find(|l| l.contains("\"IOPlatformUUID\""))?;
         line.rsplit('"').nth(1).map(String::from)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "freebsd")]
+    return super::freebsd::host_uuid();
+    #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
     std::fs::read_to_string("/etc/machine-id")
         .ok()
         .map(|s| s.trim().to_string())
@@ -703,7 +709,11 @@ pub fn boot_id() -> io::Result<Option<String>> {
         }
         Ok(Some(value.into()))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "freebsd")]
+    {
+        super::freebsd::boot_id().map(Some)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
     {
         let value = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
         let value = value.trim();
@@ -727,7 +737,11 @@ pub fn process_exe(pid: u32) -> Option<PathBuf> {
         let len = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
         Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..len])))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "freebsd")]
+    {
+        super::freebsd::exe(pid as i32)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
     {
         std::fs::read_link(format!("/proc/{pid}/exe")).ok()
     }

@@ -52,6 +52,12 @@ fn now() -> u64 {
     (ns(libc::CLOCK_MONOTONIC).min(ns(libc::CLOCK_BOOTTIME)) * ticks / 1_000_000_000) as u64
 }
 
+/// FreeBSD, in microseconds of uptime, the clock a process's start is kept on.
+#[cfg(target_os = "freebsd")]
+fn now() -> u64 {
+    crate::platform::freebsd::uptime()
+}
+
 #[cfg(windows)]
 fn now() -> u64 {
     0
@@ -184,6 +190,19 @@ fn processes() -> Vec<(i32, i32, u64)> {
 #[cfg(target_os = "macos")]
 fn environ(pid: i32) -> Option<Vec<u8>> {
     crate::foreground::procargs(pid).map(|(_, env)| env)
+}
+
+#[cfg(target_os = "freebsd")]
+fn processes() -> Vec<(i32, i32, u64)> {
+    use crate::platform::freebsd;
+    let Some(boot) = freebsd::boot_micros() else { return Vec::new() };
+    let all = freebsd::processes().unwrap_or_default();
+    all.iter().filter(|p| !freebsd::zombie(p)).map(|p| (p.ki_pid, p.ki_ppid, freebsd::started(p, boot))).collect()
+}
+
+#[cfg(target_os = "freebsd")]
+fn environ(pid: i32) -> Option<Vec<u8>> {
+    crate::platform::freebsd::environ(pid).filter(|env| !env.is_empty())
 }
 
 #[cfg(all(test, unix))]
