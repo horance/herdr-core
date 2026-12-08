@@ -17,6 +17,10 @@ pub const BIN: &str = env!("CARGO_BIN_EXE_herdr-core");
 /// (GNU and BSD alike; plain od waits for 16 bytes).
 pub const BYTES: &str = "stty raw -echo; while :; do dd bs=1 count=1 2>/dev/null | od -An -tx1; done";
 
+/// The system's own tools: FreeBSD keeps curl, python3 and the like in /usr/local, and sha256sum in /sbin.
+pub const SYSTEM_PATH: &str =
+    if cfg!(target_os = "freebsd") { "/usr/bin:/bin:/sbin:/usr/local/bin" } else { "/usr/bin:/bin" };
+
 /// The folder tests put their scratch data in: `HC_TEST_TMPDIR` if set, else
 /// /var/tmp, whose short path keeps socket paths under the macOS limit.
 pub fn test_tmp() -> PathBuf {
@@ -181,8 +185,7 @@ impl Drop for Session {
             std::thread::sleep(Duration::from_millis(50));
         }
         for pid in procs_with(&ours) {
-            let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-            let cmdline = String::from_utf8_lossy(&cmdline).replace('\0', " ");
+            let cmdline = command_line(pid);
             let test = std::thread::current().name().unwrap_or("?").to_string();
             let note = format!("LEAK in {test}: pid {pid} ({}) still running after server stop\n", cmdline.trim());
             eprint!("{note}");
@@ -228,14 +231,25 @@ impl Conn {
 }
 
 /// Processes (other than us) whose environment mentions `needle`. Linux
-/// only: macOS shows no other process's environment (`ps -E` prints none,
-/// checked on macOS 27), so there the leak check finds nothing; the ghost
-/// tests are what cover leftovers on macOS.
+/// and FreeBSD only: macOS shows no other process's environment (`ps -E`
+/// prints none, checked on macOS 27), so there the leak check finds nothing;
+/// the ghost tests are what cover leftovers on macOS.
 fn procs_with(needle: &str) -> Vec<i32> {
     if cfg!(target_os = "macos") {
         return Vec::new();
     }
     let me = std::process::id() as i32;
+    if cfg!(target_os = "freebsd") {
+        // procfs has no environ, and is not always mounted: ps shows it after the command.
+        let needle = needle.trim_end_matches('\0');
+        let out = Command::new("ps").args(["-axwwE", "-o", "pid=,command="]).output().expect("the leak check needs ps");
+        return String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|line| line.split(' ').any(|word| word.starts_with(needle)))
+            .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+            .filter(|pid| *pid != me)
+            .collect();
+    }
     std::fs::read_dir("/proc")
         .expect("the leak check needs /proc")
         .flatten()
@@ -263,7 +277,7 @@ pub fn fake_ssh(local: &Session, hosts: &[(&str, &Session)]) -> (String, String)
         // `<root>/fakebin` first: a test can give a machine its own `uname`.
         let bin_dir = format!("{r}/fakebin:{}", s.bin.parent().unwrap().display());
         cases.push_str(&format!(
-            "  *{host}*) exec env -i HOME={r} PATH={bin_dir}:/usr/bin:/bin HC_SESSION=test HC_TEST_ISOLATED=1 HC_SETTLE_MS=0 \
+            "  *{host}*) exec env -i HOME={r} PATH={bin_dir}:{SYSTEM_PATH} HC_SESSION=test HC_TEST_ISOLATED=1 HC_SETTLE_MS=0 \
              XDG_RUNTIME_DIR={r}/run XDG_STATE_HOME={r}/state XDG_CONFIG_HOME={r}/config sh -c \"$*\" ;;\n"
         ));
     }
@@ -272,7 +286,7 @@ pub fn fake_ssh(local: &Session, hosts: &[(&str, &Session)]) -> (String, String)
          [ -e {root}/down ] && {{ echo \"ssh: connect to host $target port 22: Connection refused\" >&2; exit 255; }}\ncase \"$target\" in otp-*)\n  \
          if [ \"$*\" = exit ]; then printf 'Verification code: '; read c; [ \"$c\" = 123456 ] || exit 255; touch $ok; exit 0; fi\n  \
          [ -e $ok ] || {{ echo \"$target: Permission denied (keyboard-interactive).\" >&2; exit 255; }} ;;\nesac\n\
-         case \"$target\" in noisy-*) echo 'Welcome to rohan!' ;; esac\ncase \"$target\" in\n{cases}  *nohc*) exec env -i HOME=/nonexistent PATH=/usr/bin:/bin sh -c \"$*\" ;;\n  \
+         case \"$target\" in noisy-*) echo 'Welcome to rohan!' ;; esac\ncase \"$target\" in\n{cases}  *nohc*) exec env -i HOME=/nonexistent PATH={SYSTEM_PATH} sh -c \"$*\" ;;\n  \
          *) echo \"ssh: Could not resolve hostname $target: Name or service not known\" >&2; exit 255 ;;\nesac\n",
         root = local.root.display()
     );
@@ -363,4 +377,29 @@ pub fn wait_until_for(what: &str, timeout: Duration, mut ok: impl FnMut() -> boo
 
 pub fn pid_alive(pid: i64) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+/// What `ps` says of `pid` (`-o`), when it is there.
+fn ps(pid: i64, field: &str) -> Option<String> {
+    let out = Command::new("ps").args(["-ww", "-o", &format!("{field}="), "-p", &pid.to_string()]).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|text| !text.is_empty())
+}
+
+/// Alive and not a zombie.
+pub fn running(pid: i64) -> bool {
+    if cfg!(target_os = "freebsd") {
+        return ps(pid, "state").is_some_and(|state| !state.starts_with('Z'));
+    }
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => !stat.rsplit(')').next().unwrap_or("").trim_start().starts_with('Z'),
+        Err(_) => cfg!(target_os = "macos") && pid_alive(pid),
+    }
+}
+
+fn command_line(pid: i32) -> String {
+    if cfg!(target_os = "freebsd") {
+        return ps(pid.into(), "command").unwrap_or_default();
+    }
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    String::from_utf8_lossy(&cmdline).replace('\0', " ")
 }

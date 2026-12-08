@@ -124,7 +124,7 @@ fn local_autostart_uses_login_exports_and_keeps_caller_tools_after_the_login_pat
     }
     std::fs::copy(caller.join("onlycaller"), caller.join("cwd-only")).unwrap();
     s.env.extend([
-        ("PATH".into(), format!(":{}:/usr/bin:/bin:", caller.display())),
+        ("PATH".into(), format!(":{}:{SYSTEM_PATH}:", caller.display())),
         ("FOO_LEAK".into(), "desktop".into()),
     ]);
     let out = s.cmd().current_dir(&caller).arg("ls").output().unwrap();
@@ -155,7 +155,7 @@ fn failing_login_profile_falls_back_and_logs_the_shell_and_reason() {
     std::fs::set_permissions(&caller_tool, std::fs::Permissions::from_mode(0o755)).unwrap();
     s.env.extend([
         ("LOGIN_TEST".into(), "inherited".into()),
-        ("PATH".into(), format!("{}:/usr/bin:/bin", s.root.display())),
+        ("PATH".into(), format!("{}:{SYSTEM_PATH}", s.root.display())),
     ]);
     assert_eq!(value(&s), "");
     let out = s.hc(&["exec", "onlycaller"]);

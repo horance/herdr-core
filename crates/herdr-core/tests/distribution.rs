@@ -129,7 +129,7 @@ fn the_install_script_installs_and_then_updates_without_stopping_anything() {
     let install = |s: &Session| {
         // A PATH without the hc this machine already has: else no `hc` link is added.
         let mut cmd = s.program("sh");
-        cmd.arg(format!("{ROOT}/../../distribution/install.sh")).env("PATH", "/usr/bin:/bin");
+        cmd.arg(format!("{ROOT}/../../distribution/install.sh")).env("PATH", SYSTEM_PATH);
         let out = cmd.env("HERDR_RELEASES_URL", &r.url).env("HC_INSTALL_DIR", &bin).output().unwrap();
         assert!(
             out.status.success(),
@@ -224,7 +224,7 @@ fn a_macos_system_install_uses_the_standalone_release() {
     let out = s
         .program("sh")
         .arg(format!("{ROOT}/../../distribution/install.sh"))
-        .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
+        .env("PATH", format!("{}:{SYSTEM_PATH}", tools.display()))
         .env("HERDR_RELEASES_URL", &r.url)
         .env("HC_INSTALL_DIR", s.root.join("system-bin"))
         .output()
@@ -244,7 +244,7 @@ fn bundle_completion_skips_releases_without_a_bundle() {
     let out = s
         .program("sh")
         .arg(format!("{ROOT}/../../distribution/install.sh"))
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", SYSTEM_PATH)
         .env("HERDR_RELEASES_URL", &r.url)
         .env("HC_INSTALL_DIR", &bin)
         .env("HC_BUNDLE_ONLY", "1")
@@ -290,7 +290,7 @@ fn the_install_script_installs_when_the_temp_dir_cannot_execute() {
     );
     let out = s
         .program("unshare")
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", SYSTEM_PATH)
         .args(["-rm", "--map-root-user", "sh", "-c", &script])
         .output()
         .unwrap();
@@ -322,7 +322,7 @@ fn machine_installs_keep_the_complete_bundle_and_both_aliases() {
             .arg("--hc-install-bundle")
             .arg(&source)
             .arg(&installed)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", SYSTEM_PATH)
             .output()
             .unwrap();
         assert!(out.status.success(), "local bundle install: {out:?}");
@@ -445,7 +445,7 @@ fn a_bundle_update_preserves_read_only_aliases_to_the_active_executable() {
             .arg(&source)
             .arg(dest)
             .env("HC_INSTALL_DIR", bin.parent().unwrap())
-            .env("PATH", format!("{}:/usr/bin:/bin", path_bin.display()))
+            .env("PATH", format!("{}:{SYSTEM_PATH}", path_bin.display()))
             .output()
             .unwrap()
     };
@@ -498,7 +498,7 @@ fn a_bundle_install_preserves_an_unrelated_hc_symlink() {
     let out = s
         .program("sh")
         .arg(format!("{ROOT}/../../distribution/install.sh"))
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", SYSTEM_PATH)
         .env("HERDR_RELEASES_URL", &r.url)
         .env("HC_INSTALL_DIR", &bin)
         .output()
@@ -582,7 +582,7 @@ fn install_script_downloads(s: &Session, url: &str, releases: &str, installed: b
     let out = Command::new("sh")
         .arg(format!("{ROOT}/../../distribution/install.sh"))
         .env("HOME", &s.root)
-        .env("PATH", format!("{}:/usr/bin:/bin", stub.display()))
+        .env("PATH", format!("{}:{SYSTEM_PATH}", stub.display()))
         .env("HERDR_RELEASES_URL", releases)
         .env_remove("HC_VERSION")
         .env("HC_INSTALL_DIR", &bin)
@@ -625,7 +625,7 @@ fn hc_update_downloads_checks_and_swaps() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(BIN, dir.join("herdr-core")).unwrap();
     s.bin = dir.join("herdr-core");
-    s.env.push(("PATH".into(), "/usr/bin:/bin".into()));
+    s.env.push(("PATH".into(), SYSTEM_PATH.into()));
     s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
     let pid = s.json(&["server", "status"])["pid"].clone();
 
@@ -648,7 +648,7 @@ fn hc_update_to_a_version_takes_at_least_that_one() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(BIN, dir.join("herdr-core")).unwrap();
     s.bin = dir.join("herdr-core");
-    s.env.push(("PATH".into(), "/usr/bin:/bin".into()));
+    s.env.push(("PATH".into(), SYSTEM_PATH.into()));
     s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
     s.json(&["server", "status"]);
 
@@ -675,7 +675,7 @@ fn hc_update_never_takes_a_release_of_another_generation() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(BIN, dir.join("herdr-core")).unwrap(); // never the build under test
     s.bin = dir.join("herdr-core");
-    s.env.push(("PATH".into(), "/usr/bin:/bin".into()));
+    s.env.push(("PATH".into(), SYSTEM_PATH.into()));
     s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
     let (_, e) = s.err(&["--json", "update"]);
     assert_eq!(e["error"]["kind"], "refused", "apps built for this generation must keep working: {e}");
@@ -689,7 +689,11 @@ fn a_machine_of_another_cpu_gets_the_released_build_for_it() {
     odd.bin = odd.root.join("bin/herdr-core"); // no hc there yet
     std::fs::create_dir_all(odd.root.join("fakebin")).unwrap();
     let other = if std::env::consts::ARCH == "aarch64" { "x86_64" } else { "aarch64" };
-    let os = if std::env::consts::OS == "macos" { "Darwin" } else { "Linux" };
+    let os = match std::env::consts::OS {
+        "macos" => "Darwin",
+        "freebsd" => "FreeBSD",
+        _ => "Linux",
+    };
     let uname = odd.root.join("fakebin/uname");
     std::fs::write(&uname, format!("#!/bin/sh\necho '{os} {other}'\n")).unwrap();
     std::fs::set_permissions(&uname, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();

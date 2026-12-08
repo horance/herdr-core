@@ -72,7 +72,7 @@ fn an_install_in_a_read_only_folder_explains_how_to_update_it() {
     std::fs::create_dir(&dir).unwrap();
     s.bin = dir.join("herdr-core");
     std::fs::copy(BIN, &s.bin).unwrap();
-    s.env.push(("PATH".into(), format!("{}:/usr/bin:/bin", dir.display())));
+    s.env.push(("PATH".into(), format!("{}:{SYSTEM_PATH}", dir.display())));
     s.json(&["server", "start"]);
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     let status = s.cmd().args(["server", "status"]).output().unwrap();
@@ -95,7 +95,7 @@ fn update_from_a_file_swaps_hc_and_keeps_everything_running() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(BIN, dir.join("herdr-core")).unwrap();
     std::os::unix::fs::symlink("herdr-core", dir.join("hc")).unwrap();
-    s.env.push(("PATH".into(), format!("{}:/usr/bin:/bin", dir.display())));
+    s.env.push(("PATH".into(), format!("{}:{SYSTEM_PATH}", dir.display())));
     s.bin = dir.join("hc"); // run as `hc`, the way people do
     s.json(&["server", "start"]);
     let t = run(&s, &["sh", "-c", "echo before; while read l; do echo got-$l; done"]);
@@ -160,7 +160,7 @@ fn running_the_new_binary_with_from_itself_updates_installed_hc_or_refuses() {
     let unrelated_path = fake_bin.join("hc");
     std::fs::write(&unrelated_path, "#!/bin/sh\necho not-hc\n").unwrap();
     std::fs::set_permissions(&unrelated_path, PermissionsExt::from_mode(0o755)).unwrap();
-    s.env.push(("PATH".into(), format!("{}:/usr/bin:/bin", fake_bin.display())));
+    s.env.push(("PATH".into(), format!("{}:{SYSTEM_PATH}", fake_bin.display())));
 
     let installed_dir = s.root.join(".local/bin");
     std::fs::create_dir_all(&installed_dir).unwrap();
